@@ -28,6 +28,8 @@ body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSys
 .vbtn.on:hover{background:color-mix(in srgb,var(--warn) 20%,transparent)}
 .power{padding:6px 15px;border-radius:8px;font-size:12px;font-family:inherit;cursor:pointer;background:color-mix(in srgb,var(--up) 14%,transparent);border:1px solid color-mix(in srgb,var(--up) 42%,transparent);color:var(--up)}
 .power.paused{background:color-mix(in srgb,var(--down) 14%,transparent);border-color:color-mix(in srgb,var(--down) 42%,transparent);color:var(--down)}
+.vcls{font-family:inherit;font-size:10.5px;line-height:1;padding:5px 9px;border-radius:7px;cursor:pointer;background:transparent;border:1px solid var(--line);color:var(--muted)}
+.vcls:hover{color:var(--ink2);border-color:color-mix(in srgb,var(--ink2) 38%,var(--line))}
 body.paused .hz .body,body.paused .bar{opacity:.45}
 .banner{display:none;font-size:11.5px;padding:8px 12px;border-radius:8px;margin-bottom:12px;line-height:1.6}
 .banner.show{display:block}
@@ -111,7 +113,7 @@ canvas{width:100%;height:70px;display:block;margin-top:10px}
 .cfgrow input[type=checkbox]{accent-color:var(--entry)}
 .foot{margin-top:14px;font-size:10.5px;color:var(--muted);line-height:1.75;text-align:center}
 </style>
-<!-- built 2026-12-05 04:15 -->
+<!-- built 2026-12-05 06:13 -->
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 </head>
 <body>
@@ -131,6 +133,16 @@ canvas{width:100%;height:70px;display:block;margin-top:10px}
   <div class="banner bad" id="bn-cap"></div>
 
   <div class="hzgrid" id="hzgrid"></div>
+
+  <div class="card" id="vlogcard">
+    <div class="ct">
+      <span>语音提醒记录 <span class="hint" id="vlog-sub">还没播报过</span></span>
+      <button class="vcls" id="vlog-clear">清空</button>
+    </div>
+    <ul class="list" id="vlog" style="max-height:132px;overflow:auto">
+      <li><span class="m">暂无记录</span></li>
+    </ul>
+  </div>
 
   <div class="card ai hide" id="aicard">
     <div class="ct"><span><span class="ailab">AI</span>这套系统能干什么、不能干什么</span><span class="hint" id="aiat"></span></div>
@@ -174,7 +186,7 @@ canvas{width:100%;height:70px;display:block;margin-top:10px}
         <div class="ct">怎么读这个页面</div>
         <div class="note" style="min-height:0">
           <b>三档独立</b>：10 / 30 / 60 分钟各有一个模型和一本独立账本，互不影响。点卡片可切换下方统计面板。<br>
-          <b>只做极端</b>：概率落在中间琥珀带内一律不出手 —— 上沿是「平衡胜率 + 0.5pp 安全边际」，下沿是它的镜像。这是赔率上必亏的区间，占绝大多数时间。<br>
+          <b>只做极端</b>：概率落在中间琥珀带内一律不出手 —— 上沿是「平衡胜率 + 安全边际」，下沿是它的镜像。这是赔率上必亏的区间，占绝大多数时间。<span id="mgap" class="m"></span><br>
           <b>波动率闸门</b>：涨跌幅过小的时刻自动放弃，避免「现货收盘 vs 指数价」把结算结果判反。<br>
           <b>怎么判断准不准</b>：只看「概率校准」。模型说 57%，实际就该赢 57%。偏差长期为正说明模型保守，为负说明要打折看。
         </div>
@@ -557,6 +569,7 @@ function checkVoice(h, p) {
     const v = shownP[h] != null ? shownP[h] : p;
     const line = z === 'hi' ? S.cfg.vhi : S.cfg.vlo;
     speakLater(`${h}分钟 ${(v * 100).toFixed(1)}，${z === 'hi' ? '上穿' : '下破'} ${line}，接近${z === 'hi' ? '做多' : '做空'}线`);
+    pushVoiceLog({ t: now, h, p: v, z, line });
     paintVbtn();
   }, VOICE_HOLD);
 }
@@ -573,6 +586,58 @@ function paintVbtn() {
     + `\n上次播报：${last}`
     + (voiceUnlocked ? '' : '\n浏览器还没放开声音，点一下页面任意位置即可解锁');
 }
+
+// ── 语音提醒记录 ────────────────────────────────────────────────────────
+// 单独一个 localStorage 键：这个数组会一直变长，塞进 S 会把主状态撑大；
+// 它也和账本无关，不该掺进 S 的同步里。
+const VLOG_KEY = 'ethsignal_voicelog', VLOG_MAX = 60, VLOG_SHOW = 12;
+let vlog = [];
+try {
+  const a = JSON.parse(localStorage.getItem(VLOG_KEY) || '[]');
+  if (Array.isArray(a)) vlog = a.filter(x => x && Number.isFinite(x.t));
+} catch (e) { vlog = []; }
+
+function saveVlog() {
+  try { localStorage.setItem(VLOG_KEY, JSON.stringify(vlog.slice(-VLOG_MAX))); } catch (e) {}
+}
+
+function pushVoiceLog(rec) {
+  vlog.push(rec);
+  if (vlog.length > VLOG_MAX) vlog = vlog.slice(-VLOG_MAX);
+  saveVlog();
+  paintVlog();
+}
+
+function paintVlog() {
+  const ul = $('vlog');
+  if (!ul) return;
+  const sub = $('vlog-sub');
+  if (!vlog.length) {
+    ul.innerHTML = '<li><span class="m">还没有播报过。语音开关在右上角，静音时不会产生记录。</span></li>';
+    if (sub) sub.textContent = '还没播报过';
+    return;
+  }
+  const rows = vlog.slice(-VLOG_SHOW).reverse();
+  ul.innerHTML = rows.map(x => {
+    const t = new Date(x.t).toLocaleTimeString('zh-CN', { hour12: false });
+    const up = x.z === 'hi';
+    return `<li><span class="m">${t}</span><span class="m">${x.h}m</span>`
+      + `<span class="${up ? 'r' : 'g'}">P ${(x.p * 100).toFixed(1)}%</span>`
+      + `<span class="m">${up ? '上穿' : '下破'} ${Number(x.line).toFixed(1)}%</span></li>`;
+  }).join('');
+  if (sub) {
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const today = vlog.filter(x => x.t >= d0.getTime()).length;
+    sub.textContent = `显示最近 ${rows.length} 条 · 今日 ${today} 次 · 累计 ${vlog.length} 次`;
+  }
+}
+
+$('vlog-clear').onclick = () => {
+  if (!vlog.length) return;
+  vlog = [];
+  saveVlog();
+  paintVlog();
+};
 
 // ── 主循环 ──────────────────────────────────────────────────────────────
 let running = true, busy = false, lastP = {}, lastAct = {};
@@ -826,6 +891,14 @@ function render(o) {
 function refreshDetail() {
   const h = S.hz, M = MODELS[h], L = S.m[h];
   $('led-h').textContent = h + ' 分钟';
+  // 安全边际是模型自带的，不写死在文案里 —— 门槛调过之后这里会自动跟着变
+  const mgEl = $('mgap');
+  if (mgEl) {
+    const m = marginOf(M);
+    mgEl.textContent = m > 0
+      ? `（当前 ${h} 分钟档为 +${(m * 100).toFixed(2)}pp：${pct(longLine(M))} / ${pct(shortLine(M))}）`
+      : '';
+  }
   $('led-hint').textContent = `每笔 ${S.cfg.stake}U · 赢 +${(S.cfg.stake * R).toFixed(1)}U / 输 −${S.cfg.stake}U`;
 
   const n = L.settled.length, w = L.settled.filter(x => x.win).length;
@@ -986,6 +1059,7 @@ function renderAI() {
 loadState();
 buildCards();
 refreshDetail();
+paintVlog();
 renderAI();
 connectWS();
 tick();
